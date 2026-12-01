@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DevSecOps Tasks</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>DevSecOps Tasks</h1>
+    <span id="status" class="badge">…</span>
+  </header>
+  <main>
+    <form id="task-form">
+      <input id="title" placeholder="Nouvelle tâche" maxlength="200" required>
+      <select id="priority">
+        <option value="low">Basse</option>
+        <option value="medium" selected>Moyenne</option>
+        <option value="high">Haute</option>
+      </select>
+      <button type="submit">Ajouter</button>
+    </form>
+    <ul id="tasks"></ul>
+  </main>
+
+  <!-- Assistant IA : interroge les données des microservices (tâches, santé, métriques, alertes) -->
+  <button id="chat-toggle" class="chat-toggle" aria-controls="chat" aria-expanded="false" title="Assistant IA">💬</button>
+  <section id="chat" class="chat" hidden aria-label="Assistant IA">
+    <div class="chat-head">
+      <strong>Assistant IA</strong>
+      <span id="chat-mode" class="badge">…</span>
+    </div>
+    <div id="chat-log" class="chat-log" aria-live="polite"></div>
+    <div id="chat-suggestions" class="chat-suggestions">
+      <button type="button">Combien de tâches reste-t-il ?</button>
+      <button type="button">Quelles sont les tâches urgentes ?</button>
+      <button type="button">Le backend est-il en bonne santé ?</button>
+      <button type="button">Y a-t-il des alertes de sécurité ?</button>
+    </div>
+    <form id="chat-form">
+      <input id="chat-input" placeholder="Pose une question…" maxlength="500" autocomplete="off" required>
+      <button type="submit">Envoyer</button>
+    </form>
+  </section>
+
+  <script src="app.js"></script>
+  <script src="chat.js"></script>
+</body>
+</html>

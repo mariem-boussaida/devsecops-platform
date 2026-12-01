@@ -1,0 +1,39 @@
+groups:
+  - name: devsecops-backend
+    rules:
+      - alert: BackendDown
+        expr: up{job="backend"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Le backend ne répond plus"
+          description: "Prometheus n'arrive plus à scraper {{ $labels.instance }} depuis 1 minute."
+
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_requests_total{job="backend", status="5xx"}[5m]))
+            / clamp_min(sum(rate(http_requests_total{job="backend"}[5m])), 0.001) > 0.05
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Taux d'erreurs 5xx > 5 %"
+          description: "{{ $value | humanizePercentage }} des requêtes échouent."
+
+      - alert: HighLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket{job="backend"}[5m]))) > 0.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Latence p95 > 500 ms"
+          description: "La latence p95 est de {{ $value | humanizeDuration }}."
+
+      # Signal sécurité : pic de 4xx (scan, brute force, fuzzing de l'API)
+      - alert: SuspiciousClientErrors
+        expr: sum(rate(http_requests_total{job="backend", status="4xx"}[5m])) > 5
+        for: 5m
+        labels: { severity: warning, category: security }
+        annotations:
+          summary: "Pic de requêtes 4xx (possible scan ou attaque)"
+          description: "{{ $value | humanize }} req/s en erreur client depuis 5 minutes."

@@ -1,0 +1,4 @@
+subscription_id          = "00000000-0000-0000-0000-000000000000"
+environment              = "dev"
+location                 = "francecentral"
+api_authorized_ip_ranges = ["203.0.113.10/32"] # votre IP publique

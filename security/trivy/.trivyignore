@@ -1,0 +1,3 @@
+# CVE acceptées temporairement, une par ligne, avec justification et date de revue.
+# Exemple :
+# CVE-2024-00000  # faux positif : librairie non utilisée à l'exécution — revue 2026-12-31

@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+coverage.xml
+test-results.xml
+htmlcov/
+*.db
+
+# Secrets
+.env
+*.pem
+*.key
+kubeconfig*
+
+# Terraform
+terraform/.terraform/
+terraform/*.tfstate
+terraform/*.tfstate.*
+terraform/*.tfvars
+!terraform/*.tfvars.example
+terraform/.terraform.lock.hcl.bak
+crash.log
+
+# Rapports générés
+security/reports/*
+!security/reports/README.md
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store

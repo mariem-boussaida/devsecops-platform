@@ -1,0 +1,254 @@
+# Pipeline DevSecOps : à chaque push, le code est testé, analysé, scanné, construit puis déployé.
+#
+#   tests ─┐
+#          ├─> sonarqube ─┐
+#   sast ──┘              ├─> build-scan (Trivy) ─> push (GHCR) ─> deploy (Kubernetes)
+#   secrets / IaC ────────┘
+#
+# Secrets à configurer (Settings > Secrets and variables > Actions) :
+#   SONAR_TOKEN, SONAR_HOST_URL  -> analyse SonarQube (le job est sauté s'ils sont absents)
+#   KUBE_CONFIG                  -> kubeconfig encodé en base64 (le déploiement est sauté s'il est absent)
+name: CI/CD DevSecOps
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  REGISTRY: ghcr.io
+
+jobs:
+  # ---------------------------------------------------------------- 1. Tests
+  tests:
+    name: Tests unitaires + couverture
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: app/backend/requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Pytest
+        run: pytest --cov=app --cov-report=xml:coverage.xml --cov-report=term --junitxml=test-results.xml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: |
+            app/backend/coverage.xml
+            app/backend/test-results.xml
+
+  # ------------------------------------------------- 2. SAST + dépendances
+  sast:
+    name: SAST (Bandit) + audit des dépendances (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install bandit==1.8.0 pip-audit==2.7.3
+      - name: Bandit (failles dans le code Python)
+        run: bandit -r app/backend/app -ll -f txt -o security/reports/bandit.txt || (cat security/reports/bandit.txt && exit 1)
+      - name: pip-audit (CVE dans les dépendances)
+        run: pip-audit -r app/backend/requirements.txt --strict
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bandit-report
+          path: security/reports/bandit.txt
+
+  # ------------------------------------- 3. Secrets + configuration IaC
+  secrets-iac:
+    name: Fuite de secrets (Gitleaks) + IaC (Trivy config)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Trivy - mauvaises configurations (Dockerfile, k8s, Terraform)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: .
+          trivy-config: security/trivy/trivy.yaml
+          format: sarif
+          output: trivy-config.sarif
+          exit-code: "1"
+          severity: CRITICAL,HIGH
+      - if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+
+  # ----------------------------------------------------------- 4. SonarQube
+  sonarqube:
+    name: SonarQube + Quality Gate
+    runs-on: ubuntu-latest
+    needs: [tests]
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: coverage
+          path: app/backend
+      - name: Vérifier la configuration SonarQube
+        id: check
+        run: |
+          if [ -z "$SONAR_TOKEN" ] || [ -z "$SONAR_HOST_URL" ]; then
+            echo "::warning::SONAR_TOKEN / SONAR_HOST_URL absents : analyse SonarQube sautée"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Analyse SonarQube
+        if: steps.check.outputs.enabled == 'true'
+        uses: SonarSource/sonarqube-scan-action@v4
+      - name: Quality Gate (bloquant)
+        if: steps.check.outputs.enabled == 'true'
+        uses: SonarSource/sonarqube-quality-gate-action@v1
+        timeout-minutes: 5
+
+  # ------------------------------------- 5. Build + scan Trivy + push image
+  build-scan-push:
+    name: Build, scan Trivy, push (${{ matrix.component }})
+    runs-on: ubuntu-latest
+    needs: [sonarqube, sast, secrets-iac]
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    strategy:
+      matrix:
+        component: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nom de l'image (minuscules)
+        run: echo "IMAGE=${REGISTRY}/${GITHUB_REPOSITORY,,}-${{ matrix.component }}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build (local, pour le scan)
+        uses: docker/build-push-action@v6
+        with:
+          context: app/${{ matrix.component }}
+          load: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+      - name: Trivy - rapport complet (table)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
+          format: table
+          output: security/reports/trivy-${{ matrix.component }}.txt
+          exit-code: "0"
+      - name: Trivy - SARIF pour l'onglet Security
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
+          format: sarif
+          output: trivy-${{ matrix.component }}.sarif
+          exit-code: "0"
+          skip-setup-trivy: true
+      - uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-${{ matrix.component }}.sarif
+          category: trivy-image-${{ matrix.component }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trivy-report-${{ matrix.component }}
+          path: security/reports/trivy-${{ matrix.component }}.txt
+      - name: Trivy - porte de sécurité (bloque si CRITICAL/HIGH corrigeable)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
+          trivy-config: security/trivy/trivy.yaml
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: security/trivy/.trivyignore
+          exit-code: "1"
+          skip-setup-trivy: true
+      - name: Connexion à GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push de l'image validée
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: app/${{ matrix.component }}
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha,scope=${{ matrix.component }}
+
+  # ------------------------------------------------------- 6. Déploiement
+  deploy:
+    name: Déploiement Kubernetes
+    runs-on: ubuntu-latest
+    needs: [build-scan-push]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment:
+      name: production
+    env:
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Vérifier le kubeconfig
+        id: check
+        run: |
+          if [ -z "$KUBE_CONFIG" ]; then
+            echo "::warning::KUBE_CONFIG absent : déploiement sauté"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: azure/setup-kubectl@v4
+        if: steps.check.outputs.enabled == 'true'
+      - name: Appliquer les manifests
+        if: steps.check.outputs.enabled == 'true'
+        run: |
+          mkdir -p ~/.kube && echo "$KUBE_CONFIG" | base64 -d > ~/.kube/config && chmod 600 ~/.kube/config
+          IMG="${REGISTRY}/${GITHUB_REPOSITORY,,}"
+          kubectl apply -f k8s/namespace.yaml
+          kubectl apply -f k8s/
+          kubectl -n devsecops set image deployment/backend backend="${IMG}-backend:${GITHUB_SHA}"
+          kubectl -n devsecops set image deployment/frontend frontend="${IMG}-frontend:${GITHUB_SHA}"
+          kubectl -n devsecops rollout status deployment/backend --timeout=180s
+          kubectl -n devsecops rollout status deployment/frontend --timeout=180s
+      - name: Smoke test
+        if: steps.check.outputs.enabled == 'true'
+        run: |
+          kubectl -n devsecops exec deploy/backend -- \
+            python -c "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8000/ready').read().decode())"

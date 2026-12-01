@@ -1,0 +1,13 @@
+# Configuration Trivy partagée (pipeline + exécution locale)
+severity:
+  - CRITICAL
+  - HIGH
+scan:
+  scanners:
+    - vuln
+    - secret
+    - misconfig
+vulnerability:
+  # Ne bloque que sur les vulnérabilités qui ont un correctif disponible
+  ignore-unfixed: true
+ignorefile: security/trivy/.trivyignore
