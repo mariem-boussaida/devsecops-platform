@@ -89,7 +89,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Trivy - mauvaises configurations (Dockerfile, k8s, Terraform)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@master
         with:
           scan-type: config
           scan-ref: .
@@ -163,14 +163,14 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
       - name: Trivy - rapport complet (table)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@master
         with:
           image-ref: ${{ env.IMAGE }}:${{ github.sha }}
           format: table
           output: security/reports/trivy-${{ matrix.component }}.txt
           exit-code: "0"
       - name: Trivy - SARIF pour l'onglet Security
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@master
         with:
           image-ref: ${{ env.IMAGE }}:${{ github.sha }}
           format: sarif
@@ -186,7 +186,7 @@ jobs:
           name: trivy-report-${{ matrix.component }}
           path: security/reports/trivy-${{ matrix.component }}.txt
       - name: Trivy - porte de sécurité (bloque si CRITICAL/HIGH corrigeable)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@master
         with:
           image-ref: ${{ env.IMAGE }}:${{ github.sha }}
           trivy-config: security/trivy/trivy.yaml
