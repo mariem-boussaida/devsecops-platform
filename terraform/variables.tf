@@ -48,7 +48,7 @@ variable "node_max_count" {
 }
 
 variable "api_authorized_ip_ranges" {
-  description = "Plages IP autorisées à joindre l'API Kubernetes (ex. votre IP publique /32). Vide = ouvert."
+  description = "Plages IP autorisées à joindre l'API Kubernetes (ex. votre IP publique /32)."
   type        = list(string)
-  default     = []
+  default     = ["203.0.113.10/32"]
 }
